@@ -1,0 +1,12 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+aiofiles>=24.1.0
+pillow>=10.0.0
+numpy>=2.0.0
+scipy>=1.14.0
+librosa>=0.10.2
+soundfile>=0.12.1
+pretty_midi>=0.2.10
+audio-separator[cpu]>=0.25.0
+transkun>=2.0.0

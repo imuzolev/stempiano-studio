@@ -1,0 +1,31 @@
+# Python / Virtualenv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Downloaded AI model weights & generated project audio stems
+data/models/
+data/projects/
+data/progress.json
+
+# Large / copyrighted local media files
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.ogg
+*.opus
+*.mp4
+*.mkv
+*.mov
+*.webm
+
+# OS / Editor / Environment
+.DS_Store
+Thumbs.db
+.env
+.vscode/
+.idea/
