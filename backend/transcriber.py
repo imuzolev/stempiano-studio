@@ -307,3 +307,142 @@ def transcribe_piano(
     output_json.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     report(100, f"Готово! Распознано {len(notes)} нот ({key_sig}, ~{round(bpm)} BPM)")
     return payload
+
+
+def transcribe_project_instruments(
+    pdir: Path,
+    meta: dict[str, Any],
+    *,
+    instrument: str = "all",
+    progress_cb: ProgressCallback | None = None,
+) -> dict[str, Any]:
+    """
+    Transcribe Piano, 6-string Guitar, and/or 4-string Bass for a project directory
+    and update `meta` in-place with note counts, BPM, and key signature.
+    """
+    from backend.fretboard import (
+        resolve_bass_source,
+        resolve_guitar_source,
+        transcribe_bass,
+        transcribe_guitar,
+    )
+
+    inst = (instrument or "all").strip().lower()
+    if inst not in ("all", "piano", "guitar", "bass", "guitar_bass"):
+        raise ValueError(f"Unsupported instrument '{instrument}'")
+
+    orig_wav = pdir / "original.wav"
+    stems_dir = pdir / "stems"
+    stems = meta.get("stems") or {}
+    duration = float(meta.get("duration") or 0.0)
+
+    # Clear cached transposed MIDIs for instruments being re-transcribed
+    transposed_dir = pdir / "transposed"
+    if transposed_dir.exists():
+        targets_to_clean: list[str] = []
+        if inst in ("all", "piano"):
+            targets_to_clean.append("piano.mid")
+        if inst in ("all", "guitar", "guitar_bass"):
+            targets_to_clean.append("guitar.mid")
+        if inst in ("all", "bass", "guitar_bass"):
+            targets_to_clean.append("bass.mid")
+        for fname in targets_to_clean:
+            for cached_mid in transposed_dir.glob(f"*/{fname}"):
+                cached_mid.unlink(missing_ok=True)
+
+    results: dict[str, Any] = {}
+
+    # 1. Piano transcription (Transkun v2)
+    if inst in ("all", "piano"):
+        piano_src = orig_wav
+        if "piano" in stems and (stems_dir / stems["piano"]).exists():
+            piano_src = stems_dir / stems["piano"]
+        elif (stems_dir / "piano.wav").exists():
+            piano_src = stems_dir / "piano.wav"
+        elif "instrumental" in stems and (stems_dir / stems["instrumental"]).exists():
+            piano_src = stems_dir / stems["instrumental"]
+
+        if piano_src.exists():
+            def piano_cb(pct: int, msg: str) -> None:
+                if not progress_cb:
+                    return
+                if inst == "all":
+                    # Map 80..100 -> 80..88 to leave 88..100 for guitar & bass
+                    scaled = 80 + int(max(0, pct - 80) * 0.4)
+                    progress_cb(min(88, scaled), msg)
+                else:
+                    progress_cb(pct, msg)
+
+            p_data = transcribe_piano(
+                piano_src,
+                pdir / "piano.mid",
+                pdir / "notes.json",
+                duration=duration,
+                progress_cb=piano_cb,
+            )
+            meta["note_count"] = p_data.get("note_count", 0)
+            meta["bpm"] = p_data.get("bpm")
+            meta["key_signature"] = p_data.get("key_signature")
+            results["piano"] = p_data
+
+    # Load existing BPM / key_signature from notes.json if not yet in meta
+    if (not meta.get("bpm") or not meta.get("key_signature")) and (pdir / "notes.json").exists():
+        try:
+            existing_p = json.loads((pdir / "notes.json").read_text(encoding="utf-8"))
+            meta.setdefault("bpm", existing_p.get("bpm"))
+            meta.setdefault("key_signature", existing_p.get("key_signature"))
+        except Exception:
+            pass
+
+    known_bpm = float(meta["bpm"]) if meta.get("bpm") else None
+    known_key = str(meta["key_signature"]) if meta.get("key_signature") else None
+
+    # 2. Guitar transcription (Basic Pitch ONNX + Viterbi 6-String)
+    if inst in ("all", "guitar", "guitar_bass"):
+        guitar_src, is_iso_g = resolve_guitar_source(stems_dir, stems, orig_wav)
+        if guitar_src.exists():
+            g_range = (88, 94) if inst == "all" else ((12, 54) if inst == "guitar_bass" else (12, 96))
+            g_data = transcribe_guitar(
+                guitar_src,
+                pdir / "guitar.mid",
+                pdir / "guitar_notes.json",
+                duration=duration,
+                is_isolated_stem=is_iso_g,
+                known_bpm=known_bpm,
+                known_key=known_key,
+                progress_cb=progress_cb,
+                pct_range=g_range,
+            )
+            meta["guitar_note_count"] = g_data.get("note_count", 0)
+            if not meta.get("bpm"):
+                meta["bpm"] = g_data.get("bpm")
+                known_bpm = meta["bpm"]
+            if not meta.get("key_signature") or meta.get("key_signature") == "—":
+                meta["key_signature"] = g_data.get("key_signature")
+                known_key = meta["key_signature"]
+            results["guitar"] = g_data
+
+    # 3. Bass transcription (Basic Pitch ONNX + Sub-Harmonic CQT + Viterbi 4-String)
+    if inst in ("all", "bass", "guitar_bass"):
+        bass_src, is_iso_b = resolve_bass_source(stems_dir, stems, orig_wav)
+        if bass_src.exists():
+            b_range = (94, 99) if inst == "all" else ((55, 98) if inst == "guitar_bass" else (12, 96))
+            b_data = transcribe_bass(
+                bass_src,
+                pdir / "bass.mid",
+                pdir / "bass_notes.json",
+                duration=duration,
+                is_isolated_stem=is_iso_b,
+                known_bpm=known_bpm,
+                known_key=known_key,
+                progress_cb=progress_cb,
+                pct_range=b_range,
+            )
+            meta["bass_note_count"] = b_data.get("note_count", 0)
+            if not meta.get("bpm"):
+                meta["bpm"] = b_data.get("bpm")
+            if not meta.get("key_signature") or meta.get("key_signature") == "—":
+                meta["key_signature"] = b_data.get("key_signature")
+            results["bass"] = b_data
+
+    return results

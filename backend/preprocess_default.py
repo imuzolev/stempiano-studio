@@ -12,9 +12,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from backend.jobs import DATA_DIR, project_dir, save_project_meta
+from backend.jobs import DATA_DIR, load_project_meta, project_dir, save_project_meta
 from backend.separator import MODEL_BY_ID, convert_to_wav, resolve_model_id, separate_stems
-from backend.transcriber import transcribe_piano
+from backend.transcriber import transcribe_project_instruments
 
 DEFAULT_AUDIO = ROOT / "RBC MUSIC - Его имя - Чудный (HOLYCHORDS).mp3"
 DEFAULT_PROJECT_ID = "default-chudnyi"
@@ -47,21 +47,58 @@ def write_progress(pct: float, stage: str, started_at: float, status: str = "run
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default="bs_roformer_sw")
+    parser.add_argument(
+        "--transcribe-only",
+        action="store_true",
+        help="Skip stem separation and transcribe instruments from existing stems in default-chudnyi.",
+    )
+    parser.add_argument(
+        "--instrument",
+        default="all",
+        choices=["all", "piano", "guitar", "bass", "guitar_bass"],
+        help="Which instrument(s) to transcribe.",
+    )
     args = parser.parse_args()
     model_id = resolve_model_id(args.model)
-
-    if not DEFAULT_AUDIO.exists():
-        raise FileNotFoundError(f"Attached audio not found: {DEFAULT_AUDIO}")
 
     started_at = time.time()
     pdir = project_dir(DEFAULT_PROJECT_ID)
     orig_wav = pdir / "original.wav"
     stems_dir = pdir / "stems"
-    transposed_dir = pdir / "transposed"
-    if transposed_dir.exists():
-        shutil.rmtree(transposed_dir, ignore_errors=True)
 
     try:
+        def on_progress(pct: int, msg: str) -> None:
+            write_progress(pct, msg, started_at)
+            print(f"[{pct:3d}%] {msg}", flush=True)
+
+        if args.transcribe_only:
+            meta = load_project_meta(DEFAULT_PROJECT_ID)
+            if not meta:
+                raise RuntimeError(f"Default project metadata not found in {pdir}")
+            on_progress(10, f"Распознавание инструментов ({args.instrument}) на готовых стемах...")
+            transcribe_project_instruments(
+                pdir,
+                meta,
+                instrument=args.instrument,
+                progress_cb=on_progress,
+            )
+            save_project_meta(DEFAULT_PROJECT_ID, meta)
+            summary = (
+                f"Готово! Пианино: {meta.get('note_count', 0)} нот | "
+                f"Гитара: {meta.get('guitar_note_count', 0)} нот | "
+                f"Бас: {meta.get('bass_note_count', 0)} нот"
+            )
+            write_progress(100, summary, started_at, status="completed")
+            print(f"[100%] {summary}", flush=True)
+            return
+
+        if not DEFAULT_AUDIO.exists():
+            raise FileNotFoundError(f"Attached audio not found: {DEFAULT_AUDIO}")
+
+        transposed_dir = pdir / "transposed"
+        if transposed_dir.exists():
+            shutil.rmtree(transposed_dir, ignore_errors=True)
+
         write_progress(5, "Этап 1/3: Конвертация аудио через FFmpeg (44.1 kHz Stereo WAV)", started_at)
         print(f"[ 5%] Converting {DEFAULT_AUDIO.name} to 44.1kHz stereo WAV...", flush=True)
         duration = convert_to_wav(DEFAULT_AUDIO, orig_wav)
@@ -82,10 +119,6 @@ def main() -> None:
             },
         )
 
-        def on_progress(pct: int, msg: str) -> None:
-            write_progress(pct, msg, started_at)
-            print(f"[{pct:3d}%] {msg}", flush=True)
-
         on_progress(10, f"Этап 2/3: Чистое разделение дорожек ({model_id})...")
         stems = separate_stems(
             orig_wav,
@@ -103,34 +136,22 @@ def main() -> None:
         save_project_meta(DEFAULT_PROJECT_ID, meta)
         print(f"      Saved stems: {list(stems.keys())}", flush=True)
 
-        target_audio = orig_wav
-        if "piano" in stems and (stems_dir / stems["piano"]).exists():
-            target_audio = stems_dir / stems["piano"]
-        elif "instrumental" in stems and (stems_dir / stems["instrumental"]).exists():
-            target_audio = stems_dir / stems["instrumental"]
-
-        on_progress(80, f"Этап 3/3: Распознавание нот пианино ({target_audio.name})...")
-        notes_data = transcribe_piano(
-            target_audio,
-            pdir / "piano.mid",
-            pdir / "notes.json",
-            duration=duration,
+        on_progress(80, "Этап 3/3: Распознавание нот пианино, гитары и бас-гитары...")
+        transcribe_project_instruments(
+            pdir,
+            meta,
+            instrument=args.instrument,
             progress_cb=on_progress,
         )
-        meta["note_count"] = notes_data["note_count"]
-        meta["bpm"] = notes_data["bpm"]
-        meta["key_signature"] = notes_data["key_signature"]
         save_project_meta(DEFAULT_PROJECT_ID, meta)
-        write_progress(
-            100,
-            f"Готово! Распознано {notes_data['note_count']} нот ({notes_data['key_signature']}, ~{round(notes_data['bpm'])} BPM)",
-            started_at,
-            status="completed",
+        summary = (
+            f"Готово! Пианино: {meta.get('note_count', 0)} | "
+            f"Гитара: {meta.get('guitar_note_count', 0)} | "
+            f"Бас: {meta.get('bass_note_count', 0)} нот "
+            f"({meta.get('key_signature')}, ~{round(float(meta.get('bpm') or 90))} BPM)"
         )
-        print(
-            f"[100%] DONE! {notes_data['note_count']} notes | Key: {notes_data['key_signature']} | BPM: {notes_data['bpm']}",
-            flush=True,
-        )
+        write_progress(100, summary, started_at, status="completed")
+        print(f"[100%] DONE! {summary}", flush=True)
     except Exception as exc:
         write_progress(0, f"Ошибка: {exc}", started_at, status="failed")
         raise

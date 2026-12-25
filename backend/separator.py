@@ -201,8 +201,14 @@ def transpose_wav(
         return output_wav
 
 
-def transpose_midi(input_midi: Path, output_midi: Path, semitones: int) -> Path:
-    """Transpose all non-drum notes in a MIDI file by semitones (clamped to 88-key range 21..108)."""
+def transpose_midi(
+    input_midi: Path,
+    output_midi: Path,
+    semitones: int,
+    min_pitch: int = 21,
+    max_pitch: int = 108,
+) -> Path:
+    """Transpose all non-drum notes in a MIDI file by semitones (clamped to min_pitch..max_pitch)."""
     semitones = max(-12, min(12, int(semitones)))
     if semitones == 0:
         return input_midi
@@ -220,7 +226,7 @@ def transpose_midi(input_midi: Path, output_midi: Path, semitones: int) -> Path:
             if inst.is_drum:
                 continue
             for note in inst.notes:
-                note.pitch = max(21, min(108, int(note.pitch) + semitones))
+                note.pitch = max(min_pitch, min(max_pitch, int(note.pitch) + semitones))
 
         tmp_mid = output_midi.with_name(output_midi.stem + ".tmp.mid")
         pm.write(str(tmp_mid))

@@ -17,7 +17,7 @@ from typing import Any
 mimetypes.add_type("application/javascript", ".mjs")
 mimetypes.add_type("application/wasm", ".wasm")
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -45,7 +45,7 @@ from backend.separator import (
     transpose_midi,
     transpose_wav,
 )
-from backend.transcriber import transcribe_piano
+from backend.transcriber import transcribe_piano, transcribe_project_instruments
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("stempiano")
@@ -106,8 +106,24 @@ def _enrich_project(meta: dict[str, Any]) -> dict[str, Any]:
                 "url": f"/api/projects/{pid}/stems/{stem_key}{ver_q}",
             }
     out["stems"] = stems_info
-    out["has_notes"] = (pdir / "notes.json").exists()
-    out["has_midi"] = (pdir / "piano.mid").exists()
+    has_piano_notes = (pdir / "notes.json").exists()
+    has_guitar_notes = (pdir / "guitar_notes.json").exists()
+    has_bass_notes = (pdir / "bass_notes.json").exists()
+    has_piano_midi = (pdir / "piano.mid").exists()
+    has_guitar_midi = (pdir / "guitar.mid").exists()
+    has_bass_midi = (pdir / "bass.mid").exists()
+
+    out["has_notes"] = has_piano_notes
+    out["has_guitar_notes"] = has_guitar_notes
+    out["has_bass_notes"] = has_bass_notes
+    out["has_midi"] = has_piano_midi
+    out["has_guitar_midi"] = has_guitar_midi
+    out["has_bass_midi"] = has_bass_midi
+    out["midi_available"] = {
+        "piano": has_piano_midi,
+        "guitar": has_guitar_midi,
+        "bass": has_bass_midi,
+    }
     return out
 
 
@@ -118,8 +134,9 @@ def _run_pipeline_job(
     model_id: str,
     do_separate: bool,
     do_transcribe: bool,
+    transcribe_instrument: str = "all",
 ) -> None:
-    """Execute FFmpeg conversion, stem separation, and/or piano transcription sequentially."""
+    """Execute FFmpeg conversion, stem separation, and/or multi-instrument transcription sequentially."""
     with _WORKER_LOCK:
         try:
             update_job(job_id, status="running", progress=3, stage="Подготовка аудио...")
@@ -164,25 +181,12 @@ def _run_pipeline_job(
                 save_project_meta(project_id, meta)
 
             if do_transcribe:
-                stems = meta.get("stems") or {}
-                stems_dir = pdir / "stems"
-                # Prefer isolated piano stem -> instrumental -> original
-                target_audio = orig_wav
-                if "piano" in stems and (stems_dir / stems["piano"]).exists():
-                    target_audio = stems_dir / stems["piano"]
-                elif "instrumental" in stems and (stems_dir / stems["instrumental"]).exists():
-                    target_audio = stems_dir / stems["instrumental"]
-
-                notes_data = transcribe_piano(
-                    target_audio,
-                    pdir / "piano.mid",
-                    pdir / "notes.json",
-                    duration=duration,
+                transcribe_project_instruments(
+                    pdir,
+                    meta,
+                    instrument=transcribe_instrument,
                     progress_cb=lambda pct, msg: update_job(job_id, progress=pct, stage=msg),
                 )
-                meta["note_count"] = notes_data.get("note_count", 0)
-                meta["bpm"] = notes_data.get("bpm")
-                meta["key_signature"] = notes_data.get("key_signature")
                 save_project_meta(project_id, meta)
 
             update_job(job_id, status="completed", progress=100, stage="Готово!")
@@ -230,17 +234,32 @@ async def api_get_project(project_id: str) -> dict[str, Any]:
     if not meta:
         raise HTTPException(status_code=404, detail="Project not found")
     pdir = project_dir(project_id)
-    notes = None
-    notes_file = pdir / "notes.json"
-    if notes_file.exists():
-        notes = json.loads(notes_file.read_text(encoding="utf-8"))
+
+    def _read_score(fname: str) -> dict[str, Any] | None:
+        fpath = pdir / fname
+        if not fpath.exists():
+            return None
+        try:
+            return json.loads(fpath.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("Failed to parse %s: %s", fpath, exc)
+            return None
+
+    piano_notes = _read_score("notes.json")
+    guitar_notes = _read_score("guitar_notes.json")
+    bass_notes = _read_score("bass_notes.json")
 
     jobs = get_project_jobs(project_id)
     active_job = next((j for j in reversed(jobs) if j["status"] in ("queued", "running")), None)
 
     return {
         "project": _enrich_project(meta),
-        "notes": notes,
+        "notes": piano_notes,
+        "scores": {
+            "piano": piano_notes,
+            "guitar": guitar_notes,
+            "bass": bass_notes,
+        },
         "active_job": active_job,
     }
 
@@ -318,19 +337,39 @@ async def api_reseparate(project_id: str, body: SeparateRequest) -> dict[str, An
     return {"job": job}
 
 
+class TranscribeRequest(BaseModel):
+    instrument: str = "all"
+
+
 @app.post("/api/projects/{project_id}/transcribe")
-async def api_retranscribe(project_id: str) -> dict[str, Any]:
+async def api_retranscribe(
+    project_id: str,
+    instrument: str | None = Query(None),
+    body: TranscribeRequest | None = Body(default=None),
+) -> dict[str, Any]:
     meta = load_project_meta(project_id)
     if not meta:
         raise HTTPException(status_code=404, detail="Project not found")
-    job = create_job(project_id, "transcribe", "Распознавание нот пианино")
+
+    inst = (instrument or (body.instrument if body else "all") or "all").strip().lower()
+    if inst not in ("all", "piano", "guitar", "bass", "guitar_bass"):
+        raise HTTPException(status_code=400, detail=f"Invalid instrument '{inst}'")
+
+    labels = {
+        "all": "Распознавание пианино, гитары и бас-гитары",
+        "piano": "Распознавание партии пианино",
+        "guitar": "Распознавание партии гитары (6 струн)",
+        "bass": "Распознавание партии бас-гитары (4 струны)",
+        "guitar_bass": "Распознавание партий гитары и бас-гитары",
+    }
+    job = create_job(project_id, "transcribe", labels[inst])
     t = threading.Thread(
         target=_run_pipeline_job,
-        args=(job["job_id"], project_id, None, meta.get("model_id", "bs_roformer_sw"), False, True),
+        args=(job["job_id"], project_id, None, meta.get("model_id", "bs_roformer_sw"), False, True, inst),
         daemon=True,
     )
     t.start()
-    return {"job": job}
+    return {"job": job, "instrument": inst}
 
 
 @app.get("/api/jobs/{job_id}")
@@ -448,14 +487,36 @@ def api_download_stem_mp3(
     return FileResponse(mp3, media_type="audio/mpeg", filename=f"{project_id}_{stem_key}{suffix}.mp3")
 
 
+_MIDI_SPECS: dict[str, tuple[str, int, int]] = {
+    "piano": ("piano.mid", 21, 108),
+    "guitar": ("guitar.mid", 28, 108),
+    "bass": ("bass.mid", 16, 96),
+}
+
+
 @app.get("/api/projects/{project_id}/midi")
-def api_download_midi(project_id: str, transpose: int = Query(0, ge=-12, le=12)) -> FileResponse:
+def api_download_midi(
+    project_id: str,
+    instrument: str = Query("piano"),
+    transpose: int = Query(0, ge=-12, le=12),
+) -> FileResponse:
+    inst = (instrument or "piano").strip().lower()
+    if inst not in _MIDI_SPECS:
+        raise HTTPException(status_code=400, detail="Invalid instrument (expected piano, guitar, or bass)")
+    midi_fname, min_p, max_p = _MIDI_SPECS[inst]
+
     pdir = project_dir(project_id)
-    midi = pdir / "piano.mid"
+    midi = pdir / midi_fname
     if not midi.exists():
-        raise HTTPException(status_code=404, detail="MIDI not found")
+        raise HTTPException(status_code=404, detail=f"MIDI for '{inst}' not found")
     t = _clamp_transpose(transpose)
     if t != 0:
-        midi = transpose_midi(midi, pdir / "transposed" / f"st_{t}" / "piano.mid", t)
+        midi = transpose_midi(
+            midi,
+            pdir / "transposed" / f"st_{t}" / midi_fname,
+            t,
+            min_pitch=min_p,
+            max_pitch=max_p,
+        )
     suffix = f"_{_transpose_tag(t)}" if t != 0 else ""
-    return FileResponse(midi, media_type="audio/midi", filename=f"{project_id}_piano{suffix}.mid")
+    return FileResponse(midi, media_type="audio/midi", filename=f"{project_id}_{inst}{suffix}.mid")

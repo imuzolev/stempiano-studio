@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StemPiano Studio — Чистое разделение дорожек и тренажёр пианино</title>
+  <title>StemPiano Studio — 6-дорожечное разделение и тренажёр Пианино · Гитары · Бас-гитары</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -27,13 +27,13 @@
         </div>
         <div>
           <h1>StemPiano Studio</h1>
-          <p class="brand-sub">Ультра-чистое разделение дорожек и пошаговый тренажёр на <code>images.png</code></p>
+          <p class="brand-sub">6-дорожечное разделение <code>BS-Roformer</code> и тренажёр Пианино · Гитары · Бас-гитары</p>
         </div>
       </div>
 
       <nav class="nav-tabs" role="tablist">
         <button class="nav-tab active" data-tab="trainer" role="tab" aria-selected="true">
-          <span>🎹</span> Пиано-тренажёр
+          <span>🎹🎸</span> Интерактивный тренажёр
         </button>
         <button class="nav-tab" data-tab="stems" role="tab" aria-selected="false">
           <span>🎛️</span> Разделение и микшер
@@ -67,22 +67,51 @@
     <!-- MAIN CONTENT -->
     <main class="main-content">
 
-      <!-- ==================== TAB 1: PIANO TRAINER ==================== -->
+      <!-- ==================== TAB 1: MULTI-INSTRUMENT TRAINER ==================== -->
       <section id="tab-trainer" class="tab-panel active">
-        <!-- Info & Quick Options Row -->
-        <div class="trainer-header-bar">
+        <!-- Instrument Switcher & Track Meta Row -->
+        <div class="trainer-top-row">
           <div class="track-meta-block">
             <h2 id="trainerTrackTitle">Загрузка проекта...</h2>
             <div class="track-badges" id="trainerBadges"></div>
           </div>
 
+          <div class="instrument-switcher" id="instrumentSwitcher" role="tablist" aria-label="Выбор инструмента">
+            <button class="inst-btn active" data-instrument="piano" type="button">
+              <span class="inst-icon">🎹</span>
+              <div class="inst-text">
+                <strong>Пианино</strong>
+                <small id="instMetaPiano">88 клавиш · 4K</small>
+              </div>
+            </button>
+            <button class="inst-btn" data-instrument="guitar" type="button">
+              <span class="inst-icon">🎸</span>
+              <div class="inst-text">
+                <strong>Гитара</strong>
+                <small id="instMetaGuitar">6 струн · Таб + Гриф</small>
+              </div>
+            </button>
+            <button class="inst-btn" data-instrument="bass" type="button">
+              <span class="inst-icon">🎸</span>
+              <div class="inst-text">
+                <strong>Бас-гитара</strong>
+                <small id="instMetaBass">4 струны · Таб + Гриф</small>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Options Row -->
+        <div class="trainer-header-bar">
           <div class="trainer-quick-controls">
             <div class="control-group">
               <span class="control-label">Звук:</span>
               <select id="audioSourceSelect" class="select-compact">
                 <option value="original">Оригинал (весь микс)</option>
-                <option value="piano">Только пианино</option>
-                <option value="piano_vocals">Пианино + Вокал</option>
+                <option value="only_instrument">Только инструмент</option>
+                <option value="instrument_vocals">Инструмент + Вокал</option>
+                <option value="bass_drums">Бас + Барабаны (ритм-секция)</option>
+                <option value="backing_minus">Минус без инструмента (для практики)</option>
                 <option value="synth">Чистый синтезатор нот</option>
                 <option value="mixer">Настройки микшера</option>
               </select>
@@ -99,13 +128,47 @@
               <span id="transposeStatusBadge" class="transpose-status hidden">⏳ Аудио...</span>
             </div>
 
-            <div class="control-group">
+            <!-- Piano-specific controls -->
+            <div class="control-group" id="pianoHandControl">
               <span class="control-label">Руки:</span>
               <div class="segmented" id="handFilterGroup">
                 <button class="seg-btn active" data-hand="both">Обе</button>
                 <button class="seg-btn" data-hand="right"><span class="dot dot-right"></span>Правая</button>
                 <button class="seg-btn" data-hand="left"><span class="dot dot-left"></span>Левая</button>
               </div>
+            </div>
+
+            <!-- Guitar/Bass-specific controls -->
+            <div class="control-group hidden" id="fretLabelControl">
+              <span class="control-label">Надписи:</span>
+              <div class="segmented" id="fretLabelGroup">
+                <button class="seg-btn active" data-fret-label="frets">Лады</button>
+                <button class="seg-btn" data-fret-label="notes">Ноты</button>
+                <button class="seg-btn" data-fret-label="fingers">Пальцы</button>
+              </div>
+            </div>
+
+            <div class="control-group hidden" id="stringOrderControl">
+              <span class="control-label">Ориентация:</span>
+              <div class="segmented" id="stringOrderGroup">
+                <button class="seg-btn active" data-string-order="tab" title="Классическая табулатура: 1-я тонкая струна сверху">Таб (1-я ↑)</button>
+                <button class="seg-btn" data-string-order="topview" title="Вид глазами гитариста сверху вниз: толстая струна сверху">Вид сверху</button>
+              </div>
+            </div>
+
+            <div class="control-group hidden" id="capoControl">
+              <span class="control-label">Каподастр:</span>
+              <select id="capoSelect" class="select-compact" title="Виртуальный каподастр (пересчитывает открытые струны и аппликатуру)">
+                <option value="0">Нет (0 лад)</option>
+                <option value="auto">Авто-подсказка</option>
+                <option value="1">1 лад</option>
+                <option value="2">2 лад</option>
+                <option value="3">3 лад</option>
+                <option value="4">4 лад</option>
+                <option value="5">5 лад</option>
+                <option value="6">6 лад</option>
+                <option value="7">7 лад</option>
+              </select>
             </div>
 
             <div class="control-group">
@@ -116,12 +179,20 @@
               </div>
             </div>
 
-            <div class="control-group">
+            <div class="control-group" id="pianoZoomControl">
               <span class="control-label">Масштаб <code>images.png</code>:</span>
               <div class="segmented" id="zoomGroup">
                 <button class="seg-btn active" data-zoom="auto">Диапазон песни</button>
                 <button class="seg-btn" data-zoom="full">88 клавиш</button>
                 <button class="seg-btn" data-zoom="close">Крупный план</button>
+              </div>
+            </div>
+
+            <div class="control-group hidden" id="neckZoomControl">
+              <span class="control-label">Гриф:</span>
+              <div class="segmented" id="neckZoomGroup">
+                <button class="seg-btn active" data-neck-zoom="full">Весь гриф</button>
+                <button class="seg-btn" data-neck-zoom="active">Активная позиция</button>
               </div>
             </div>
           </div>
@@ -134,7 +205,7 @@
               <span class="mode-icon">▶</span>
               <div>
                 <strong>Свободный просмотр</strong>
-                <small>Аудио + падающие ноты</small>
+                <small id="modeSubPlay">Аудио + падающие ноты</small>
               </div>
             </button>
             <button class="mode-btn" data-mode="step">
@@ -148,12 +219,13 @@
               <span class="mode-icon">🎯</span>
               <div>
                 <strong>Тренировка (нажми)</strong>
-                <small>Ждёт нажатия клавиш</small>
+                <small id="modeSubWait">Ждёт нажатия клавиш</small>
               </div>
             </button>
           </div>
 
-          <div class="live-readout">
+          <!-- Piano HUD Readout -->
+          <div class="live-readout" id="hudPiano">
             <div class="readout-card chord-card">
               <span class="readout-label">Аккорд</span>
               <strong id="liveChord" class="chord-value">—</strong>
@@ -171,15 +243,65 @@
               <strong id="liveStepCounter" class="mono">0 / 0</strong>
             </div>
           </div>
+
+          <!-- Guitar HUD Readout (with Classic 6x5 Chord Diagram) -->
+          <div class="live-readout live-readout-guitar hidden" id="hudGuitar">
+            <div class="readout-card guitar-chord-box-card">
+              <div class="guitar-chord-meta">
+                <span class="readout-label">Аккорд / Схема</span>
+                <strong id="liveGuitarChord" class="chord-value">—</strong>
+                <span id="liveGuitarShapeTag" class="hud-sub-badge">Открытая форма</span>
+              </div>
+              <svg id="guitarChordDiagramSvg" class="chord-diagram-svg" viewBox="0 0 116 124" aria-label="Схема аккорда на гитаре"></svg>
+            </div>
+            <div class="readout-card">
+              <span class="readout-label">🎸 Зажатые струны и позиция руки</span>
+              <div id="liveGuitarFrets" class="note-pills">—</div>
+              <div id="liveGuitarPosition" class="hud-sub-line">Позиция: I–IV лад</div>
+            </div>
+            <div class="readout-card">
+              <span class="readout-label">💡 Подсказка каподастра и приём</span>
+              <div id="liveGuitarCapoHint" class="hud-capo-hint">—</div>
+              <div id="liveGuitarTechnique" class="hud-sub-line">Приём: —</div>
+            </div>
+            <div class="readout-card step-card">
+              <span class="readout-label">Шаг</span>
+              <strong id="liveGuitarStepCounter" class="mono">0 / 0</strong>
+            </div>
+          </div>
+
+          <!-- Bass HUD Readout -->
+          <div class="live-readout live-readout-bass hidden" id="hudBass">
+            <div class="readout-card chord-card">
+              <span class="readout-label">Басовая нота</span>
+              <strong id="liveBassNote" class="chord-value">—</strong>
+              <span id="liveBassDegree" class="hud-sub-badge">—</span>
+            </div>
+            <div class="readout-card">
+              <span class="readout-label">🎸 Струна · Лад · Палец</span>
+              <div id="liveBassFingering" class="note-pills">—</div>
+              <div id="liveBassPosition" class="hud-sub-line">Позиция: I–IV лад</div>
+            </div>
+            <div class="readout-card">
+              <span class="readout-label">⏭ Следующая нота</span>
+              <div id="liveBassNext" class="note-pills">—</div>
+              <div id="liveBassInterval" class="hud-sub-line">—</div>
+            </div>
+            <div class="readout-card step-card">
+              <span class="readout-label">Шаг</span>
+              <strong id="liveBassStepCounter" class="mono">0 / 0</strong>
+            </div>
+          </div>
         </div>
 
-        <!-- THE PIANO STAGE: Falling Notes + Pixel-Exact images.png Overlay -->
+        <!-- THE STAGE: 4K Piano (images.png) OR Real-Time Tablature + Photorealistic Fretboard -->
         <div class="piano-stage-card">
           <div id="waitModeHint" class="wait-hint hidden">
-            <span>🎯 Нажмите подсвеченные клавиши на <strong>images.png</strong> (или на MIDI-клавиатуре) — шаг переключится автоматически</span>
+            <span id="waitModeHintText">🎯 Нажмите подсвеченные клавиши на <strong>images.png</strong> (или на MIDI-клавиатуре) — шаг переключится автоматически</span>
             <span id="waitProgressPills" class="wait-pills"></span>
           </div>
 
+          <!-- PIANO VIEWPORT -->
           <div id="pianoViewport" class="piano-viewport">
             <div id="pianoZoomContainer" class="piano-zoom-container">
               <!-- Falling notes canvas aligned 1:1 with images.png key x-coordinates -->
@@ -196,12 +318,47 @@
             </div>
           </div>
 
+          <!-- GUITAR & BASS STAGE: Live Scrolling Tablature + Interactive Studio Fretboard -->
+          <div id="fretboardStage" class="fretboard-stage hidden">
+            <!-- Prompt overlay if older project lacks guitar/bass transcription -->
+            <div id="missingScoreOverlay" class="missing-score-overlay hidden">
+              <div class="missing-score-box">
+                <div class="missing-score-icon">🎸</div>
+                <h3 id="missingScoreTitle">Партия гитары и баса ещё не распознана</h3>
+                <p>Нажмите кнопку ниже, чтобы нейросеть <strong>Basic Pitch ONNX + алгоритм Витерби</strong> рассчитала ноты, реальные лады и пальцы по изолированным стемам проекта.</p>
+                <button id="btnTranscribeMissing" class="btn btn-primary" type="button">✨ Распознать партию гитары и баса</button>
+              </div>
+            </div>
+
+            <!-- 60 FPS Live Horizontal Scrolling Tablature -->
+            <div class="tab-roll-wrapper" id="tabRollWrapper" title="Кликните или перетащите для перемотки по табулатуре">
+              <canvas id="tablatureCanvas"></canvas>
+            </div>
+
+            <!-- Photorealistic Interactive Fretboard (6-string Guitar / 4-string Bass) -->
+            <div class="fretboard-viewport" id="fretboardViewport">
+              <div class="fretboard-zoom-inner" id="fretboardZoomInner">
+                <svg id="fretboardSvg" class="fretboard-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+              </div>
+            </div>
+          </div>
+
           <div class="stage-legend">
-            <div class="legend-items">
+            <div class="legend-items" id="legendPiano">
               <span class="legend-item"><span class="swatch swatch-left"></span> Левая рука (бас)</span>
               <span class="legend-item"><span class="swatch swatch-right"></span> Правая рука (мелодия)</span>
               <span class="legend-item"><span class="swatch swatch-next"></span> Следующий шаг (подсказка)</span>
               <span class="legend-item"><span class="swatch swatch-hit"></span> Нажато верно</span>
+            </div>
+            <div class="legend-items hidden" id="legendFretboard">
+              <span class="legend-item"><span class="swatch swatch-open"></span> Открытая струна (0)</span>
+              <span class="legend-item"><span class="swatch swatch-f1"></span> 1 указ.</span>
+              <span class="legend-item"><span class="swatch swatch-f2"></span> 2 сред.</span>
+              <span class="legend-item"><span class="swatch swatch-f3"></span> 3 безым.</span>
+              <span class="legend-item"><span class="swatch swatch-f4"></span> 4 мизин.</span>
+              <span class="legend-item"><span class="swatch swatch-barre"></span> Баррэ</span>
+              <span class="legend-item"><span class="swatch swatch-next"></span> След. шаг</span>
+              <span class="legend-item"><span class="swatch swatch-hit"></span> Нажато</span>
             </div>
             <div class="legend-right">
               <span id="midiStatus" class="midi-badge">MIDI: поиск...</span>
@@ -264,6 +421,7 @@
 
             <div class="extra-actions">
               <button id="btnAutoStep" class="btn btn-secondary btn-sm hidden" title="Авто-переход шагов в замедленном темпе">⏱ Авто-шаг: Выкл</button>
+              <button id="btnDownloadTab" class="btn btn-secondary btn-sm hidden" type="button" title="Скачать текстовую ASCII-табулатуру с тактами и аккордами">⬇ TAB (.txt)</button>
               <a id="btnDownloadMidi" class="btn btn-ghost btn-sm" href="#" download>⬇ MIDI</a>
             </div>
           </div>
@@ -303,8 +461,8 @@
             <label class="checkbox-card">
               <input type="checkbox" id="chkTranscribe" checked />
               <div>
-                <strong>Распознать ноты пианино после разделения</strong>
-                <small>Создаст синхронизированную партитуру для тренажёра на <code>images.png</code> и MIDI-файл</small>
+                <strong>Распознать ноты Пианино, Гитары и Бас-гитары</strong>
+                <small>Создаст синхронизированные партитуры, аппликатуру ладов грифа и MIDI-файлы для всех 3 тренажёров</small>
               </div>
             </label>
 
@@ -364,7 +522,7 @@
               <div class="reprocess-row">
                 <select id="reprocessModelSelect" class="select-compact"></select>
                 <button id="btnReprocessStems" class="btn btn-secondary btn-sm">↻ Переразделить другой моделью</button>
-                <button id="btnRetranscribe" class="btn btn-ghost btn-sm">🎼 Перераспознать ноты</button>
+                <button id="btnRetranscribe" class="btn btn-ghost btn-sm">🎼 Перераспознать все партии (Пианино / Гитара / Бас)</button>
               </div>
             </div>
           </div>
@@ -386,7 +544,7 @@
   <div id="toastContainer" class="toast-container"></div>
 
   <script src="/static/vendor/SignalsmithStretch.js"></script>
-  <script src="/static/audioEngine.js?v=3"></script>
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/audioEngine.js?v=5"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>
